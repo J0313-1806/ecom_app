@@ -19,11 +19,10 @@ Future<void> main() async {
   Hive.registerAdapter(SavedAddressAdapter());
   Hive.registerAdapter(SavedCardAdapter());
   await Hive.openBox<Account>('accountBox');
-  await Hive.openBox<Product>('wishlistBox');
-  await Hive.openBox<OrderItem>('ordersBox');
-  await Hive.openBox<SavedAddress>('addressesBox');
-  await Hive.openBox<SavedCard>('savedCardsBox');
   await Hive.openBox('sessionBox');
+  await AppController.migrateLegacyAccountKeys();
+  await AppController.repairSessionAfterAccountMigration();
+  await AppController.prepareInitialDataBoxes();
 
   Get.put(AppController());
   runApp(const EcommerceApp());

@@ -137,7 +137,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     if (!_validateCardForPlaceOrder(saved)) return;
     _maybePersistNewCard();
     app.placeOrder();
-    Get.offAllNamed<void>('/');
+    Get.offAllNamed<void>('/home');
   }
 
   Widget _buildCardPaymentSection() {

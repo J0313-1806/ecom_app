@@ -98,14 +98,14 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                     const Spacer(),
                     if (isEditing)
                       FilledButton(
-                        onPressed: () {
+                        onPressed: () async {
                           if (!_formKey.currentState!.validate()) return;
-                          final isSaved = app.updateAccount(
+                          final isSaved = await app.updateAccount(
                             name: nameController.text,
                             email: emailController.text,
                             phone: phoneController.text,
                           );
-                          if (isSaved) {
+                          if (isSaved && mounted) {
                             setState(() => isEditing = false);
                           }
                         },

@@ -55,10 +55,11 @@ class _SignupScreenState extends State<SignupScreen> {
                 ),
                 const SizedBox(height: 16),
                 FilledButton(
-                  onPressed: () {
-                    if (_formKey.currentState!.validate()) {
-                      app.signUp();
-                      Get.offAllNamed<void>('/');
+                  onPressed: () async {
+                    if (!_formKey.currentState!.validate()) return;
+                    if (await app.signUp()) {
+                      if (!context.mounted) return;
+                      Get.offAllNamed<void>('/home');
                     }
                   },
                   child: const Text('Create Account'),

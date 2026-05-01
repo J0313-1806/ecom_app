@@ -75,6 +75,19 @@ class _CheckoutAddressScreenState extends State<CheckoutAddressScreen> {
     if (!_addressFieldsValid()) {
       Get.snackbar('Address', 'Please fill address, city, and zip.');
       return;
+    } else {
+      if (app.saveAddress.value) {
+        final id = AppController.newSavedId();
+        app.updateSavedAddress(
+          SavedAddress(
+            id: id,
+            label: 'New',
+            line1: app.addressController.text.trim(),
+            city: app.cityController.text.trim(),
+            zip: app.zipController.text.trim(),
+          ),
+        );
+      }
     }
     Get.to(() => const PaymentScreen());
   }
@@ -157,7 +170,7 @@ class _CheckoutAddressScreenState extends State<CheckoutAddressScreen> {
                 () => CheckboxListTile(
                   value: app.saveAddress.value,
                   onChanged: (v) {
-                    app.saveAddress.value = v ?? true;                  
+                    app.saveAddress.value = v ?? true;
                   },
                   title: const Text('Save this address'),
                 ),

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
@@ -110,12 +112,226 @@ class AppController extends GetxController {
 
   final cartQuantities = <String, int>{}.obs;
 
+  /// Hive-safe suffix for per-user data boxes (derived from [userStorageKey]).
+  static String hiveDataSuffix(String storageKey) =>
+      base64Url.encode(utf8.encode(storageKey)).replaceAll('=', '');
+
+  /// Normalized email used as account map key and in session.
+  static String userStorageKey(String email) => email.trim().toLowerCase();
+
+  static const String guestHiveSuffix = 'guest';
+
+  static String? _openedDataSuffix;
+
   Box<Account> get _accountBox => Hive.box<Account>('accountBox');
-  Box<Product> get _wishlistBox => Hive.box<Product>('wishlistBox');
-  Box<OrderItem> get _ordersBox => Hive.box<OrderItem>('ordersBox');
-  Box<SavedAddress> get _addressesBox => Hive.box<SavedAddress>('addressesBox');
-  Box<SavedCard> get _cardsBox => Hive.box<SavedCard>('savedCardsBox');
   Box get _sessionBox => Hive.box('sessionBox');
+
+  Box<Product> get _wishlistBox =>
+      Hive.box<Product>('wishlistBox_${_openedDataSuffix!}');
+  Box<OrderItem> get _ordersBox =>
+      Hive.box<OrderItem>('ordersBox_${_openedDataSuffix!}');
+  Box<SavedAddress> get _addressesBox =>
+      Hive.box<SavedAddress>('addressesBox_${_openedDataSuffix!}');
+  Box<SavedCard> get _cardsBox =>
+      Hive.box<SavedCard>('savedCardsBox_${_openedDataSuffix!}');
+
+  static String _desiredDataSuffix(Box session) {
+    final loggedIn = session.get('isLoggedIn', defaultValue: false) as bool;
+    final emailKey = session.get('currentUserEmail') as String?;
+    if (loggedIn && emailKey != null && emailKey.isNotEmpty) {
+      return hiveDataSuffix(emailKey);
+    }
+    return guestHiveSuffix;
+  }
+
+  /// Migrates pre-multi-user installs (integer Hive keys) to email string keys.
+  static Future<void> migrateLegacyAccountKeys() async {
+    final box = Hive.box<Account>('accountBox');
+    for (final k in box.keys.toList()) {
+      if (k is! String) {
+        final a = box.get(k);
+        if (a != null) {
+          final sk = userStorageKey(a.email);
+          if (!box.containsKey(sk)) {
+            await box.put(sk, a);
+          }
+          await box.delete(k);
+        }
+      }
+    }
+  }
+
+  /// Binds session to a single account when upgrading from older sessions.
+  static Future<void> repairSessionAfterAccountMigration() async {
+    final session = Hive.box('sessionBox');
+    final accounts = Hive.box<Account>('accountBox');
+    var loggedIn = session.get('isLoggedIn', defaultValue: false) as bool;
+    var emailKey = session.get('currentUserEmail') as String?;
+    if (loggedIn && (emailKey == null || emailKey.isEmpty)) {
+      if (accounts.length == 1) {
+        emailKey = userStorageKey(accounts.values.first.email);
+        await session.put('currentUserEmail', emailKey);
+      } else {
+        await session.put('isLoggedIn', false);
+        loggedIn = false;
+        emailKey = null;
+      }
+    }
+    if (loggedIn &&
+        emailKey != null &&
+        emailKey.isNotEmpty &&
+        !accounts.containsKey(emailKey)) {
+      await session.put('isLoggedIn', false);
+      await session.delete('currentUserEmail');
+    }
+  }
+
+  static Future<void> _openScopedDataBoxes(String suffix) async {
+    final w = 'wishlistBox_$suffix';
+    if (!Hive.isBoxOpen(w)) {
+      await Hive.openBox<Product>(w);
+    }
+    final o = 'ordersBox_$suffix';
+    if (!Hive.isBoxOpen(o)) {
+      await Hive.openBox<OrderItem>(o);
+    }
+    final a = 'addressesBox_$suffix';
+    if (!Hive.isBoxOpen(a)) {
+      await Hive.openBox<SavedAddress>(a);
+    }
+    final c = 'savedCardsBox_$suffix';
+    if (!Hive.isBoxOpen(c)) {
+      await Hive.openBox<SavedCard>(c);
+    }
+  }
+
+  static Future<void> _closeScopedDataBoxes(String suffix) async {
+    final w = 'wishlistBox_$suffix';
+    if (Hive.isBoxOpen(w)) {
+      await Hive.box<Product>(w).close();
+    }
+    final o = 'ordersBox_$suffix';
+    if (Hive.isBoxOpen(o)) {
+      await Hive.box<OrderItem>(o).close();
+    }
+    final a = 'addressesBox_$suffix';
+    if (Hive.isBoxOpen(a)) {
+      await Hive.box<SavedAddress>(a).close();
+    }
+    final c = 'savedCardsBox_$suffix';
+    if (Hive.isBoxOpen(c)) {
+      await Hive.box<SavedCard>(c).close();
+    }
+  }
+
+  static Future<void> _clearScopedDataBoxes(String suffix) async {
+    final w = 'wishlistBox_$suffix';
+    if (Hive.isBoxOpen(w)) {
+      await Hive.box<Product>(w).clear();
+    }
+    final o = 'ordersBox_$suffix';
+    if (Hive.isBoxOpen(o)) {
+      await Hive.box<OrderItem>(o).clear();
+    }
+    final a = 'addressesBox_$suffix';
+    if (Hive.isBoxOpen(a)) {
+      await Hive.box<SavedAddress>(a).clear();
+    }
+    final c = 'savedCardsBox_$suffix';
+    if (Hive.isBoxOpen(c)) {
+      await Hive.box<SavedCard>(c).clear();
+    }
+  }
+
+  /// Call from [main] after [sessionBox] and account migration.
+  static Future<void> prepareInitialDataBoxes() async {
+    final session = Hive.box('sessionBox');
+    final want = _desiredDataSuffix(session);
+    if (_openedDataSuffix != null && _openedDataSuffix != want) {
+      await _closeScopedDataBoxes(_openedDataSuffix!);
+    }
+    if (_openedDataSuffix == want &&
+        Hive.isBoxOpen('wishlistBox_$want')) {
+      return;
+    }
+    await _openScopedDataBoxes(want);
+    _openedDataSuffix = want;
+  }
+
+  /// Reopens Hive data boxes when session user changes (login / logout / sign-up).
+  Future<void> syncDataBoxesWithSession() async {
+    final want = _desiredDataSuffix(_sessionBox);
+    final prev = _openedDataSuffix;
+    if (prev == want && Hive.isBoxOpen('wishlistBox_$want')) {
+      wishlistCount.value = _wishlistBox.length;
+      return;
+    }
+    if (prev != null) {
+      await _closeScopedDataBoxes(prev);
+    }
+    await _openScopedDataBoxes(want);
+    if (want == guestHiveSuffix &&
+        prev != null &&
+        prev != guestHiveSuffix) {
+      await _clearScopedDataBoxes(want);
+    }
+    _openedDataSuffix = want;
+    wishlistCount.value = _wishlistBox.length;
+    update();
+  }
+
+  Future<void> _copyUserDataToNewSuffix(
+    String oldStorageKey,
+    String newStorageKey,
+  ) async {
+    final from = hiveDataSuffix(oldStorageKey);
+    final to = hiveDataSuffix(newStorageKey);
+    if (from == to) return;
+
+    await _closeScopedDataBoxes(from);
+    await _closeScopedDataBoxes(to);
+
+    Future<void> copyTyped<T>(
+      String prefix,
+      Future<Box<T>> Function(String name) open,
+    ) async {
+      final fromName = '${prefix}_$from';
+      if (!await Hive.boxExists(fromName)) {
+        return;
+      }
+      final Box<T> fromBox = Hive.isBoxOpen(fromName)
+          ? Hive.box<T>(fromName)
+          : await open(fromName);
+      final toName = '${prefix}_$to';
+      final Box<T> toBox = Hive.isBoxOpen(toName)
+          ? Hive.box<T>(toName)
+          : await open(toName);
+      await toBox.clear();
+      for (final e in fromBox.toMap().entries) {
+        await toBox.put(e.key, e.value);
+      }
+      await fromBox.close();
+      await toBox.close();
+      await Hive.deleteBoxFromDisk(fromName);
+    }
+
+    await copyTyped<Product>(
+      'wishlistBox',
+      (n) => Hive.openBox<Product>(n),
+    );
+    await copyTyped<OrderItem>(
+      'ordersBox',
+      (n) => Hive.openBox<OrderItem>(n),
+    );
+    await copyTyped<SavedAddress>(
+      'addressesBox',
+      (n) => Hive.openBox<SavedAddress>(n),
+    );
+    await copyTyped<SavedCard>(
+      'savedCardsBox',
+      (n) => Hive.openBox<SavedCard>(n),
+    );
+  }
 
   List<String> get categories => const [
     'All',
@@ -148,8 +364,11 @@ class AppController extends GetxController {
       .toList();
   List<Product> get wishlist => _wishlistBox.values.toList();
   List<OrderItem> get orders => _ordersBox.values.toList().reversed.toList();
-  Account? get currentAccount =>
-      _accountBox.isEmpty ? null : _accountBox.getAt(0);
+  Account? get currentAccount {
+    final emailKey = _sessionBox.get('currentUserEmail') as String?;
+    if (emailKey == null || emailKey.isEmpty) return null;
+    return _accountBox.get(emailKey);
+  }
 
   String? validateRequired(String? value, String fieldName) {
     if (value == null || value.trim().isEmpty) {
@@ -192,7 +411,11 @@ class AppController extends GetxController {
     super.onInit();
     final persisted =
         _sessionBox.get('isLoggedIn', defaultValue: false) as bool;
-    isLoggedIn.value = persisted && currentAccount != null;
+    final emailKey = _sessionBox.get('currentUserEmail') as String?;
+    isLoggedIn.value = persisted &&
+        emailKey != null &&
+        emailKey.isNotEmpty &&
+        _accountBox.containsKey(emailKey);
     wishlistCount.value = _wishlistBox.length;
   }
 
@@ -285,62 +508,91 @@ class AppController extends GetxController {
     return sum;
   }
 
-  void signUp() {
+  Future<bool> signUp() async {
+    final sk = userStorageKey(emailController.text.trim());
+    if (_accountBox.containsKey(sk)) {
+      Get.snackbar(
+        'Email already registered',
+        'Sign in or use a different email.',
+      );
+      return false;
+    }
     final account = Account(
       name: nameController.text.trim(),
       email: emailController.text.trim(),
       phone: phoneController.text.trim(),
       password: passwordController.text,
     );
-    _accountBox
-      ..clear()
-      ..add(account);
+    await _accountBox.put(sk, account);
+    await _sessionBox.put('currentUserEmail', sk);
+    await _sessionBox.put('isLoggedIn', true);
+    await syncDataBoxesWithSession();
     isLoggedIn.value = true;
-    _sessionBox.put('isLoggedIn', true);
+    Get.snackbar('Welcome', 'Your account was created.');
+    return true;
   }
 
-  bool login() {
-    final account = currentAccount;
+  Future<bool> login() async {
+    final sk = userStorageKey(emailController.text.trim());
+    final account = _accountBox.get(sk);
     if (account == null) {
       Get.snackbar('No account found', 'Please sign up first.');
       return false;
     }
-    if (emailController.text.trim() == account.email &&
-        passwordController.text == account.password) {
+    if (passwordController.text == account.password) {
+      await _sessionBox.put('currentUserEmail', sk);
+      await _sessionBox.put('isLoggedIn', true);
+      await syncDataBoxesWithSession();
       isLoggedIn.value = true;
-      _sessionBox.put('isLoggedIn', true);
       return true;
     }
     Get.snackbar('Login failed', 'Invalid email or password.');
     return false;
   }
 
-  void logout() {
+  Future<void> logout() async {
     isLoggedIn.value = false;
-    _sessionBox.put('isLoggedIn', false);
+    await _sessionBox.put('isLoggedIn', false);
+    await _sessionBox.delete('currentUserEmail');
     emailController.clear();
     passwordController.clear();
+    await syncDataBoxesWithSession();
+    update();
   }
 
   void forgotPassword() {
-    final account = currentAccount;
-    final email = emailController.text.trim();
-    if (account != null && account.email == email) {
-      Get.snackbar('Password sent', 'Password recovery email sent to $email');
+    final sk = userStorageKey(emailController.text.trim());
+    final account = _accountBox.get(sk);
+    if (account != null) {
+      Get.snackbar(
+        'Password sent',
+        'Password recovery email sent to ${account.email}',
+      );
       return;
     }
     Get.snackbar('Email not found', 'No user registered with this email');
   }
 
-  bool updateAccount({
+  Future<bool> updateAccount({
     required String name,
     required String email,
     required String phone,
-  }) {
-    final account = currentAccount;
-    if (account == null) {
+  }) async {
+    final oldSk = _sessionBox.get('currentUserEmail') as String?;
+    final account = oldSk == null ? null : _accountBox.get(oldSk);
+    if (account == null || oldSk == null) {
       Get.snackbar('No account found', 'Unable to update account details.');
       return false;
+    }
+
+    final newSk = userStorageKey(email.trim());
+    if (newSk != oldSk) {
+      if (_accountBox.containsKey(newSk)) {
+        Get.snackbar('Email in use', 'Another account uses this email.');
+        return false;
+      }
+      await _copyUserDataToNewSuffix(oldSk, newSk);
+      await _accountBox.delete(oldSk);
     }
 
     final updated = Account(
@@ -349,8 +601,9 @@ class AppController extends GetxController {
       phone: phone.trim(),
       password: account.password,
     );
-
-    _accountBox.putAt(0, updated);
+    await _accountBox.put(newSk, updated);
+    await _sessionBox.put('currentUserEmail', newSk);
+    await syncDataBoxesWithSession();
     Get.snackbar('Account updated', 'Your profile details were saved.');
     return true;
   }

@@ -42,8 +42,11 @@ class SettingsScreen extends StatelessWidget {
               Get.dialog(
                 AlertDialog(
                   title: const Text('About App'),
-                  content: const Text(
+                  content: InkWell(
+                    onTap: (){},
+                    child: Text(
                     'App: Ecom App\nDeveloper: Shaffaan\nVersion: 0.1.0',
+                  ),
                   ),
                   actions: [
                     TextButton(onPressed: Get.back, child: const Text('Close')),

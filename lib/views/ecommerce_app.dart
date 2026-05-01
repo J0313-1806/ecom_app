@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import 'auth_gate.dart';
+import 'screens/splash_screen.dart';
 
 class EcommerceApp extends StatelessWidget {
   const EcommerceApp({super.key});
@@ -20,7 +21,8 @@ class EcommerceApp extends StatelessWidget {
       ),
       initialRoute: '/',
       getPages: [
-        GetPage<void>(name: '/', page: () => const AuthGate()),
+        GetPage<void>(name: '/', page: () => const SplashScreen()),
+        GetPage<void>(name: '/home', page: () => const AuthGate()),
       ],
     );
   }

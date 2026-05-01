@@ -49,9 +49,9 @@ class ProfileScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             OutlinedButton(
-              onPressed: () {
-                app.logout();
-                Get.offAllNamed<void>('/');
+              onPressed: () async {
+                await app.logout();
+                Get.offAllNamed<void>('/home');
               },
               child: const Text('Logout'),
             ),

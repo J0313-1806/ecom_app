@@ -55,9 +55,11 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 12),
               FilledButton(
-                onPressed: () {
-                  if (_formKey.currentState!.validate() && app.login()) {
-                    Get.offAllNamed<void>('/');
+                onPressed: () async {
+                  if (!_formKey.currentState!.validate()) return;
+                  if (await app.login()) {
+                    if (!context.mounted) return;
+                    Get.offAllNamed<void>('/home');
                   }
                 },
                 child: const SizedBox(
